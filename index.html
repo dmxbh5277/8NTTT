@@ -238,6 +238,7 @@ function allocateRotation(state,workers,cycle,key){
  }
  return outputs;
 }
+function taskInRotationPeriod(task,periodStart,next){return task.date>=periodStart&&task.date<next}
 function rotationPlan(config,day,context={}){
  config=areaExecutionConfig(config);
  const plan=new Map();
@@ -247,12 +248,12 @@ function rotationPlan(config,day,context={}){
   for(const r of state.rules){let w=byEmployee.get(r.employee);if(!w){const source=rotationSource(state,r.employee,context);w={employee:r.employee,rules:[],count:0,source,ledger:rotationLedger(state,r.employee,source),previous:[...new Set((source.tasks||[]).map(t=>t.area))].filter(id=>state.areas.includes(id))};byEmployee.set(r.employee,w)}w.rules.push(r);w.count+=r.count}
   const workers=[...byEmployee.values()],historical=context.actual||workers.some(w=>w.source.tasks?.length||w.source.bootstrap?.length);
   if(state.areaBased)for(const w of workers)if(!w.source.tasks?.length&&!w.source.bootstrap?.length)w.pinned=w.rules.flatMap(r=>r.areas.slice(0,r.count));
-  const carriedOwners=new Map();let uniqueOwners=true;for(const r of state.rules)for(const t of byEmployee.get(r.employee).source.tasks||[]){if(t.rule!==r.id||t.rotationPeriodStart!==periodStart)continue;const owner=carriedOwners.get(t.area);if(owner&&owner!==r.employee)uniqueOwners=false;carriedOwners.set(t.area,r.employee)}
-  const canCarry=uniqueOwners&&historical&&state.rules.every(r=>{const rows=byEmployee.get(r.employee).source.tasks||[],current=rows.filter(t=>t.rule===r.id&&t.rotationPeriodStart===periodStart&&state.areas.includes(t.area));return current.length&&((current.every(t=>t.rotationPlanKey===key))||new Set(current.map(t=>t.area)).size===r.count)});
+  const carriedOwners=new Map();let uniqueOwners=true;for(const r of state.rules)for(const t of byEmployee.get(r.employee).source.tasks||[]){if(t.rule!==r.id||!taskInRotationPeriod(t,periodStart,next))continue;const owner=carriedOwners.get(t.area);if(owner&&owner!==r.employee)uniqueOwners=false;carriedOwners.set(t.area,r.employee)}
+  const canCarry=uniqueOwners&&historical&&state.rules.every(r=>{const rows=byEmployee.get(r.employee).source.tasks||[],current=rows.filter(t=>t.rule===r.id&&taskInRotationPeriod(t,periodStart,next)&&state.areas.includes(t.area));return current.length&&((current.every(t=>t.rotationPlanKey===key))||new Set(current.map(t=>t.area)).size===r.count)});
   let output;
   const initial=()=>{const out=new Map();for(const w of workers){w.previous=w.rules.flatMap(r=>r.areas.slice(0,r.count));w.pinned=null;w.ledger={seen:[...w.previous],tour:1};for(const r of w.rules)out.set(r.id,{areas:r.areas.slice(0,r.count),rotationVisited:[...w.ledger.seen],rotationTour:1,rotationPool:[...state.areas],rotationPlanStatus:'assigned',rotationWarning:''})}return out};
   
-  if(canCarry){output=new Map();for(const w of workers)for(const r of w.rules){const rows=w.source.tasks.filter(t=>t.rule===r.id&&t.rotationPeriodStart===periodStart),sample=rows[0];output.set(r.id,{areas:[...new Set(rows.map(t=>t.area))],rotationVisited:[...w.ledger.seen],rotationTour:w.ledger.tour,rotationPool:[...state.areas],rotationPlanStatus:sample.rotationPlanStatus||'assigned',rotationWarning:sample.rotationWarning||''})}}
+  if(canCarry){output=new Map();for(const w of workers)for(const r of w.rules){const rows=w.source.tasks.filter(t=>t.rule===r.id&&taskInRotationPeriod(t,periodStart,next)),sample=rows[0];output.set(r.id,{areas:[...new Set(rows.map(t=>t.area))],rotationVisited:[...w.ledger.seen],rotationTour:w.ledger.tour,rotationPool:[...state.areas],rotationPlanStatus:sample.rotationPlanStatus||'assigned',rotationWarning:sample.rotationWarning||''})}}
   else if(state.areaBased&&workers.every(w=>!w.source.tasks?.length&&!w.source.bootstrap?.length)&&context.actual)output=initial();
   else if(historical)output=allocateRotation(state,workers,cycle,key);
   else{for(const w of workers){w.ledger={seen:[],tour:1};w.previous=[]}for(let n=0;n<=cycle;n++)output=state.areaBased&&n===0?initial():allocateRotation(state,workers,n,key)}
