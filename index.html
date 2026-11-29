@@ -155,6 +155,7 @@ const ICONS = {
   gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.500"/>',
   right: '<path d="m9 5 7 7-7 7"/>',
+  cal: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
   left: '<path d="m15 5-7 7 7 7"/>'
 };
 const icon = (n) => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>';
@@ -533,6 +534,38 @@ function vLoginMgr() {
   return h + '</main>';
 }
 
+const WD = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
+const wdOf = (s) => WD[new Date(dnum(s) * 864e5).getUTCDay()], shortDate = (s) => dmy(s).slice(0, 5);
+/* Lịch khu vực dự kiến của một nhân viên cho các ngày tới: gộp các ngày liền nhau có cùng khu, đánh dấu khu mới so với đoạn trước. */
+function upcoming(st, pid, days) {
+  const t = today(), runs = [];
+  let prev = (assigned(st, pid, t) || []).map((a) => a.id);
+  for (let i = 1; i <= days; i++) {
+    const d = addDays(t, i), list = assigned(st, pid, d) || [], key = list.map((a) => a.id).join(',');
+    const last = runs[runs.length - 1];
+    if (last && last.key === key) { last.to = d; last.n++; continue; }
+    runs.push({ key, from: d, to: d, n: 1, areas: list.map((a) => ({ name: a.name, group: (st.groups.find((g) => g.areaIds.includes(a.id)) || {}).name || '', fresh: !prev.includes(a.id) })) });
+    prev = list.map((a) => a.id);
+  }
+  return runs;
+}
+function vSched(st, me, sub, out) {
+  const days = U.schedDays || 14, runs = upcoming(st, me.id, days), t = today();
+  const fixed = units(st).some((u) => u.cfg.mode === 'f' && u.cfg.fixed.includes(me.id));
+  let h = header('Trực Quầy Kệ', sub, out) + '<main class="wrap phone">' + btn('screen', icon('left') + 'Quay lại', 'list', 'back');
+  h += '<h2 style="margin:0;font-size:24px">Lịch khu vực các ngày tới</h2><div class="muted" style="font-size:15px">Dự kiến theo phân công hiện tại, ' + days + ' ngày kể từ ngày mai. Nếu quản lý đổi phân công thì lịch này đổi theo. Khu từng do người khác phụ trách cần nhận bàn giao khi đến ngày.</div>';
+  if (fixed) h += '<div class="note info">Bạn được phân công cố định nên khu vực không đổi theo ngày.</div>';
+  if (runs.every((x) => !x.areas.length)) h += '<div class="card">Bạn chưa được phân khu trong các ngày tới. Hãy báo quản lý.</div>';
+  else runs.forEach((x) => {
+    const label = wdOf(x.from) + ' ' + shortDate(x.from) + (x.to !== x.from ? ' – ' + wdOf(x.to) + ' ' + shortDate(x.to) : '');
+    h += '<div class="card"><div class="row between"><b style="font-size:18px">' + label + '</b><span class="row">' + (x.from === addDays(t, 1) ? pill(['Ngày mai', 'info']) : '') + pill([x.n + ' ngày', 'off']) + '</span></div>';
+    if (!x.areas.length) h += '<span class="muted">Chưa có khu.</span>';
+    x.areas.forEach((a) => { h += '<div class="row between"><span><b>' + esc(a.name) + '</b>' + (a.group ? ' <span class="muted">· ' + esc(a.group) + '</span>' : '') + '</span>' + (a.fresh ? pill(['Khu mới', 'warn']) : '') + '</div>'; });
+    h += '</div>';
+  });
+  if (days < 90) h += btn('schedMore', 'Xem thêm 14 ngày', '', 'link');
+  return h + '</main>';
+}
 function vStaff() {
   const st = store(), me = st.staff.find((p) => p.id === U.staffId), r = myRec();
   if (!me || me.locked || !r) { U.view = 'login'; U.role = 'nv'; return vLogin(); }
@@ -555,6 +588,7 @@ function vStaff() {
     if (left) h += '<div class="muted">Còn ' + left + ' khu chưa nhận bàn giao. Khu chưa nhận sẽ chưa báo cáo được.</div>';
     return h + btn('hoDone', 'Tiếp tục', '', 'pri') + '</main>';
   }
+  if (U.screen === 'sched') return vSched(st, me, sub, out);
   if (!r.shift || U.screen === 'shift') {
     let h = header('Trực Quầy Kệ', esc(st.name), out) + '<main class="wrap phone"><div class="muted" style="font-size:16px">Chào ' + esc(me.name) + '</div><h2 style="margin:0;font-size:24px">Hôm nay bạn làm ca nào?</h2>';
     st.shifts.map((x, i) => [x.id, 'Ca ' + x.name, ['sun', 'dusk'][i] || 'clock', i === 0 ? 'sun' : '']).concat([['OFF', 'OFF', 'moon', 'off']]).forEach((s) => {
@@ -564,6 +598,7 @@ function vStaff() {
     });
     h += '<div class="muted" style="font-size:15px">Chọn ca xong, nhân viên chỉ tự đổi được khi chưa gửi báo cáo nào và chưa quá deadline.</div>';
     if (!r.shift && nowMin() > Math.min(...st.shifts.map((x) => baseDl(st, x.id)))) h += '<div class="muted">Chọn OFF sau deadline thì cần quản lý sửa giúp. Chọn ca đã qua deadline sẽ ghi nhận nộp trễ.</div>';
+    h += btn('screen', icon('cal') + 'Lịch khu vực các ngày tới', 'sched', 'link');
     if (r.shift) h += btn('screen', 'Quay lại', 'list');
     return h + '</main>';
   }
@@ -571,6 +606,7 @@ function vStaff() {
   if (r.shift === 'OFF') {
     let h = header('Trực Quầy Kệ', sub, out) + '<main class="wrap phone">';
     h += '<div class="card"><h2>Hôm nay bạn nghỉ</h2><div>Khu vực của bạn được miễn báo cáo. Không tính trễ, không tính lỗi.</div></div>';
+    h += btn('screen', icon('cal') + 'Lịch khu vực các ngày tới', 'sched', 'link');
     return h + (changeable ? btn('screen', 'Đổi ca', 'shift', 'link') : '<div class="muted">Cần đổi ca? Nhờ quản lý sửa.</div>') + '</main>';
   }
   const past = isPast(st, r, today()), dl = hhmm(deadline(st, r));
@@ -609,6 +645,7 @@ function vStaff() {
     const subt = wait ? 'Nhận bàn giao từ ' + esc(r.ho[x.id].from.join(', ')) : working ? shots + '/' + n + ' mục đã chụp ảnh' : n + ' mục checklist, ' + n + ' ảnh';
     h += btn('area', tile(look[0], look[1]) + '<span class="body"><span class="row between"><span style="font-size:19px;font-weight:600">' + esc(x.name) + '</span>' + pill(s) + '</span><span class="muted" style="font-size:15px">' + (x.group ? esc(x.group) + ' · ' : '') + subt + '</span></span>', x.id, 'big');
   });
+  h += btn('screen', tile('cal', '') + '<span class="body"><span style="font-size:19px;font-weight:600">Lịch các ngày tới</span><span class="muted" style="font-size:15px">Xem khu bạn phụ trách những ngày sau</span></span>' + icon('right'), 'sched', 'big');
   h += changeable ? btn('screen', 'Đổi ca', 'shift', 'link') : '<div class="muted">Đã gửi báo cáo hoặc quá deadline: cần đổi ca thì nhờ quản lý.</div>';
   return h + '</main>';
 }
@@ -930,6 +967,7 @@ const ACT = {
   decl: (v) => { U.decl = v; U.confirm = ''; render(); },
   logout: () => doLogout(),
   screen: (v) => go({ screen: v }),
+  schedMore: () => { U.schedDays = Math.min(90, (U.schedDays || 14) + 14); render(); },
   shift: (v) => { const r = myRec(), st = store(); if (r.shift !== v) { if (r.shift && !canChangeShift(st, r, v)) return toast('Không thể tự đổi ca. Hãy nhờ quản lý.'); if (!r.shift && v === 'OFF' && lastDlPassed(st, today())) return toast('Đã qua deadline cuối ngày. Hãy nhờ quản lý.'); r.shift = v; r.ext = null; save(); } go({ screen: 'list', ext: null }); },
   area: (id) => go({ screen: 'detail', areaId: id }),
   tick: (id) => { const p = report(myRec(), U.areaId); if (p.sentAt || hoWait(myRec(), U.areaId)) return; p.ticks[id] = !p.ticks[id]; save(); render(); },
