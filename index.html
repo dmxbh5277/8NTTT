@@ -332,10 +332,35 @@ function rotators(st) {
   const fixed = units(st).filter((u) => u.cfg.mode === 'f').flatMap((u) => u.cfg.fixed);
   return activeStaff(st).filter((p) => !fixed.includes(p.id));
 }
+/* Chia các đơn vị (theo đúng thứ tự ↑↓) thành n suất liền nhau sao cho số KHU THẬT mỗi suất đều nhất (cực tiểu tổng bình phương). Nhóm không bị tách, nên chỉ khi có nhóm lớn mới không đạt chênh tối đa 1. */
+function balance(parts, n) {
+  const L = parts.length, P = [0];
+  parts.forEach((x) => P.push(P[P.length - 1] + x.length));
+  const dp = [], cut = [];
+  for (let k = 0; k <= n; k++) { dp.push(new Array(L + 1).fill(Infinity)); cut.push(new Array(L + 1).fill(0)); }
+  dp[0][0] = 0;
+  for (let k = 1; k <= n; k++) for (let j = 0; j <= L; j++) for (let i = 0; i <= j; i++) {
+    const v = dp[k - 1][i] + (P[j] - P[i]) ** 2;
+    if (v < dp[k][j]) { dp[k][j] = v; cut[k][j] = i; }
+  }
+  const out = [];
+  for (let k = n, j = L; k >= 1; k--) { const i = cut[k][j]; out.unshift(parts.slice(i, j).flat()); j = i; }
+  const spread = (xs) => Math.max(...xs.map((x) => x.length)) - Math.min(...xs.map((x) => x.length));
+  if (spread(out) <= 1) return out;
+  /* Chia liền nhau chưa đạt chênh tối đa 1: thử ghép không liền nhau (nhóm lớn xếp trước, đưa vào suất đang ít nhất) */
+  const bins = Array.from({ length: n }, () => ({ sum: 0, at: [] }));
+  parts.map((x, i) => i).sort((a, b) => parts[b].length - parts[a].length || a - b).forEach((i) => {
+    const b = bins.reduce((m, x) => x.sum < m.sum ? x : m, bins[0]);
+    b.sum += parts[i].length; b.at.push(i);
+  });
+  const alt = bins.map((b) => b.at.sort((x, y) => x - y).flatMap((i) => parts[i]));
+  return spread(alt) < spread(out) ? alt : out;
+}
 function groups(st) {
   const list = units(st).filter((u) => u.cfg.mode !== 'f');
   const n = rotators(st).length, out = [];
   if (!n) return out;
+  if (list.some((u) => u.areas.length > 1)) return balance(list.map((u) => u.areas), n);
   const base = Math.floor(list.length / n), extra = list.length % n;
   let at = 0;
   for (let i = 0; i < n; i++) {
@@ -709,7 +734,7 @@ function mAssign(st) {
   if (!st.areas.length) return '<div class="card">Chưa có khu vực. Thêm ở Khai báo &gt; Khu vực.</div>';
   const all = units(st), xs = all.filter((u) => u.cfg.mode !== 'f'), fs = all.filter((u) => u.cfg.mode === 'f'), staff = activeStaff(st);
   const title = (u) => '<b>' + (u.group ? 'Nhóm: ' : '') + esc(u.name) + '</b>' + (u.group ? '<br><span class="muted">Gồm ' + u.areas.length + ' khu: ' + esc(u.areas.map((a) => a.name).join(', ') || 'chưa có khu') + '</span>' : '');
-  let h = '<div class="card"><h3>1. Xoay</h3><span class="muted">App tự chia đều các mục này cho nhân viên không thuộc nhóm Cố định và đổi người theo chu kỳ. Dùng ↑ ↓ để đặt các khu gần nhau đứng liền nhau.</span>';
+  let h = '<div class="card"><h3>1. Xoay</h3><span class="muted">App tự chia đều theo số khu thật (chênh tối đa 1 khu giữa các người xoay) cho nhân viên không thuộc nhóm Cố định, rồi đổi người theo chu kỳ. Nhóm khu vực không bị tách nên nhóm lớn có thể làm chênh nhiều hơn. App ưu tiên chia các mục liền nhau theo thứ tự ↑ ↓; nếu cách đó không đạt chênh tối đa 1 khu thì mới ghép các mục không liền nhau.</span>';
   if (!xs.length) h += '<span class="muted">Chưa có mục nào ở nhóm Xoay.</span>';
   xs.forEach((u) => { h += '<div class="arow"><div class="grow">' + title(u) + '</div><div class="ctl">' + btn('up', '↑', u.key, '', 'aria-label="Đưa lên"') + btn('down', '↓', u.key, '', 'aria-label="Đưa xuống"') + btn('setMode', 'Chuyển sang Cố định', u.key) + '</div></div>'; });
   h += '</div><div class="card"><h3>2. Cố định</h3><span class="muted">Chọn một hoặc nhiều nhân viên cho mỗi mục. Nhân viên đã chọn ở đây không tham gia xoay. Nếu chọn nhiều người cho cùng một mục, mỗi người đều phải báo cáo mục đó.</span>';
@@ -727,6 +752,10 @@ function mAssign(st) {
   if (!rot.length) return h + '<div class="note warn">Chưa có nhân viên xoay.</div></div>' + histCard(st);
   const count = {}; g.forEach((x) => { count[x.length] = (count[x.length] || 0) + 1; });
   h += '<div>' + total + ' khu xoay cho ' + rot.length + ' người: mỗi kỳ ' + Object.keys(count).sort((a, b) => b - a).map((k) => count[k] + ' người trực ' + k + ' khu').join(', ') + '.</div>';
+  const lens = g.map((x) => x.length), mx = Math.max(...lens), mn = Math.min(...lens);
+  if (mx - mn > 1) h += '<div class="note warn">Chênh lệch giữa các suất xoay là ' + (mx - mn) + ' khu (từ ' + mn + ' đến ' + mx + ' khu). Do nhóm khu vực không được tách nhỏ. Hãy bỏ bớt khu khỏi nhóm lớn hoặc chuyển bớt sang Cố định để đều hơn.</div>';
+  const fixLoads = staff.filter((p) => !rot.includes(p)).map((p) => assigned(st, p.id, today()).length);
+  if (fixLoads.length && Math.max(mx, ...fixLoads) - Math.min(mn, ...fixLoads) > 1) h += '<span class="muted">Người Cố định trực ' + Math.min(...fixLoads) + (Math.max(...fixLoads) > Math.min(...fixLoads) ? ' đến ' + Math.max(...fixLoads) : '') + ' khu, người xoay trực ' + mn + (mx > mn ? ' đến ' + mx : '') + ' khu mỗi kỳ. App không tự bù giữa hai nhóm: muốn đều hơn, hãy gán thêm khu cho người Cố định.</span>';
   const first = periodOf(st, today()), cols = Math.min(rot.length, 31);
   h += '<div class="scroll"><table style="min-width:' + (140 + cols * 160) + 'px"><thead><tr><th>Nhân viên</th>';
   for (let k = 0; k < cols; k++) { const from = addDays(st.anchor, (first + k) * st.cycle); h += '<th>' + dmy(from).slice(0, 5) + (st.cycle > 1 ? ' – ' + dmy(addDays(from, st.cycle - 1)).slice(0, 5) : '') + (k === 0 ? ' (hiện tại)' : '') + '</th>'; }
