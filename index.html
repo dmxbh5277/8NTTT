@@ -387,6 +387,19 @@ function handoverFor(st, pid, areas, pm) {
 }
 const hoLine = (r, aid) => { const e = r.ho && r.ho[aid]; return e ? '<span class="muted">Bàn giao từ ' + esc(e.from.join(', ')) + ': ' + (e.status === 'ok' ? 'đã nhận lúc ' + clock(e.at) : '<b>chưa nhận</b>') + '</span><br>' : ''; };
 const dayOf = (st, date) => (S.days[date] && S.days[date][st.id]) || {};
+const hasWork = (p) => !!p && (!!p.sentAt || p.photos.length > 0 || !!p.note || Object.values(p.ticks).some(Boolean));
+/* Phiếu đã chọn ca vẫn tự theo phân công mới: thêm khu mới, bỏ khu không còn giao, giữ nguyên khu đã có việc (đã tick, chụp ảnh, ghi chú hoặc đã gửi). Không bao giờ xóa việc đã làm. */
+function reconcile(st, pid, r, pm) {
+  const want = assigned(st, pid, today()) || [], ids = want.map((a) => a.id), have = {};
+  r.areas.forEach((a) => { have[a.id] = a; });
+  const next = want.map((a) => have[a.id] && hasWork(r.reports[a.id]) ? have[a.id] : snapshot(st, a));
+  r.areas.forEach((a) => { if (!ids.includes(a.id) && hasWork(r.reports[a.id])) next.push(a); });
+  const added = next.filter((a) => !have[a.id]), ho = {};
+  next.forEach((a) => { if (r.ho && r.ho[a.id]) ho[a.id] = r.ho[a.id]; });
+  Object.assign(ho, handoverFor(st, pid, added, pm));
+  Object.keys(r.reports).forEach((id) => { if (!next.some((a) => a.id === id)) delete r.reports[id]; });
+  r.areas = next; r.ho = ho;
+}
 /* Tạo/cập nhật phiếu việc hôm nay. Phiếu đã chọn ca được giữ nguyên để không sai lịch sử. */
 function sync() {
   if (!SES || !loaded) return;
@@ -397,10 +410,20 @@ function sync() {
     st.staff.forEach((p) => {
       if (SES.role !== 'ql' && p.id !== SES.staffId) return;
       const r = day[p.id];
-      if (r && touched(r)) return;
+      if (r && touched(r)) { if (!p.locked) reconcile(st, p.id, r, pm); return; }
       if (p.locked) { delete day[p.id]; return; }
       const areas = assigned(st, p.id, t).map((a) => snapshot(st, a));
       day[p.id] = { name: p.name, shift: '', areas, reports: {}, ext: null, ho: handoverFor(st, p.id, areas, pm) };
+    });
+    /* Nhân viên đã khóa/xóa: bỏ khu chưa làm để khu đó không bị tính trùng cho người mới nhận */
+    if (SES.role === 'ql') Object.keys(day).forEach((id) => {
+      const p = st.staff.find((x) => x.id === id);
+      if (p && !p.locked) return;
+      const r = day[id];
+      if (!r.areas.some((a) => hasWork(r.reports[a.id]))) { delete day[id]; return; }
+      r.areas = r.areas.filter((a) => hasWork(r.reports[a.id]));
+      Object.keys(r.reports).forEach((k) => { if (!r.areas.some((a) => a.id === k)) delete r.reports[k]; });
+      Object.keys(r.ho || {}).forEach((k) => { if (!r.areas.some((a) => a.id === k)) delete r.ho[k]; });
     });
   });
   save();
@@ -639,7 +662,6 @@ function mToday(st) {
   if (!x) h += '<span class="muted">Bấm tên nhân viên để xem ảnh và checklist.</span>';
   else {
     h += '<h3>' + esc(name(x)) + ' · ' + dmy(date) + '</h3>';
-    if (isToday && !Object.values(x.r.reports).some((p) => p.sentAt)) h += danger('reassign', 'Lấy lại khu theo phân công mới (xóa phần đang làm)', x.id);
     x.r.areas.forEach((a) => {
       const p = x.r.reports[a.id];
       h += '<div style="border-top:1px solid var(--line);padding-top:8px"><b>' + esc(a.name) + '</b><br>' + hoLine(x.r, a.id);
@@ -710,7 +732,7 @@ function mAssign(st) {
   for (let k = 0; k < cols; k++) { const from = addDays(st.anchor, (first + k) * st.cycle); h += '<th>' + dmy(from).slice(0, 5) + (st.cycle > 1 ? ' – ' + dmy(addDays(from, st.cycle - 1)).slice(0, 5) : '') + (k === 0 ? ' (hiện tại)' : '') + '</th>'; }
   h += '</tr></thead><tbody>';
   rot.forEach((p, i) => { h += '<tr><td><b>' + esc(p.name) + '</b></td>'; for (let k = 0; k < cols; k++) { const n = g.length; const list = g[(((i + first + k) % n) + n) % n]; h += '<td><b>' + list.length + ' khu</b><br>' + esc(list.map((a) => a.name).join(', ') || '—') + '</td>'; } h += '</tr>'; });
-  return h + '</tbody></table></div><span class="muted">Thay đổi áp dụng ngay cho người chưa chọn ca hôm nay.</span></div>' + histCard(st);
+  return h + '</tbody></table></div><span class="muted">Thay đổi áp dụng ngay cho hôm nay: khu mới tự thêm vào phiếu của nhân viên, khu đã có việc làm (đã tick, chụp ảnh hoặc gửi) được giữ nguyên.</span></div>' + histCard(st);
 }
 function histCard(st) {
   const aid = st.areas.some((a) => a.id === U.hArea) ? U.hArea : st.areas[0].id, hd = U.hDate || today();
@@ -872,7 +894,7 @@ function move(key, dir) {
   rest.splice(dir < 0 ? Math.min(...pos) : Math.max(...pos) + 1, 0, ...mine);
   st.areas = rest;
 }
-const DANGER = ['delGroup', 'delStaff', 'delStore', 'delShift', 'delLib', 'delArea', 'storeOff', 'blank', 'sample', 'reassign'];
+const DANGER = ['delGroup', 'delStaff', 'delStore', 'delShift', 'delLib', 'delArea', 'storeOff', 'blank', 'sample'];
 const ACT = {
   role: (v) => go({ role: v, err: '', pin: '' }),
   pickName: (id) => doLogin('nv', id, ''),
@@ -899,7 +921,6 @@ const ACT = {
   goToday: () => go({ date: '', pick: '' }),
   extYes: (id) => { dayOf(store(), today())[id].ext.status = 'ok'; save(); render(); },
   extNo: (id) => { dayOf(store(), today())[id].ext.status = 'no'; save(); render(); },
-  reassign: (id) => { const day = dayOf(store(), today()), r = day[id]; photoDel(allPhotoIds(r)); r.areas = assigned(store(), id, today()).map((a) => snapshot(store(), a)); r.reports = {}; r.ho = handoverFor(store(), id, r.areas, prevMap(store(), today())); save(); render(); toast('Đã cập nhật khu theo phân công hiện tại.'); },
   delStaff: (id) => { const st = store(); st.staff = st.staff.filter((p) => p.id !== id); dropFixed(st, id); const day = dayOf(st, today()), r = day[id]; if (r && !touched(r)) delete day[id]; save(); render(); },
   delShift: (id) => { const st = store(); if (st.shifts.length < 2) return toast('Cần ít nhất 1 ca trực.'); st.shifts = st.shifts.filter((x) => x.id !== id); Object.values(dayOf(st, today())).forEach((r) => { if (r.shift === id && !touched({ shift: '', reports: r.reports })) r.shift = ''; }); save(); render(); },
   delExt: (i) => { store().extOpts.splice(Number(i), 1); save(); render(); },
