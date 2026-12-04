@@ -124,6 +124,14 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var
 .shotbox img{width:100%;height:150px;object-fit:cover;border-radius:10px;cursor:zoom-in;background:var(--offbg)}
 .offbtn{width:100%;border:0;background:var(--offbg);color:var(--muted);min-height:52px;opacity:1}
 .gbox{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+tr.qhide{display:none!important}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none;background:var(--off)}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.warn{background:#d99a00}.dot.off{background:var(--off)}
+.wc{width:100%;min-height:52px;justify-content:flex-start;text-align:left;font-weight:500;font-size:13px;line-height:1.3;padding:6px 8px;border-radius:10px;gap:6px}
+.wc.sel,.days button.sel{outline:2px solid var(--acc);background:var(--soft)}
+.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.days button{justify-content:flex-start;text-align:left;min-height:84px;font-weight:500;font-size:13px;align-items:flex-start}
+.dcell{display:block;text-align:left}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
@@ -692,8 +700,15 @@ function vManager() {
   let h = header('Quản lý', timeLabel(), select('mgrStore', '', S.stores.map((s) => [s.id, s.name + (s.active ? '' : ' (ngừng)')]), st.id, 'Siêu thị') + btn('logout', 'Thoát', '', 'link'));
   h += '<div class="shell"><nav class="nav" aria-label="Menu quản lý">' + TABS.map((t) => btn('tab', icon(t[2]) + '<span>' + t[1] + '</span>', t[0], U.tab === t[0] ? 'on' : '', U.tab === t[0] ? 'aria-current="page"' : '')).join('') + '</nav>';
   h += '<main class="wrap"><h2>' + ({ today: 'Tình hình trong ngày', decl: 'Khai báo', stats: 'Thống kê' })[U.tab] + '</h2>';
-  h += ({ today: mToday, decl: mDecl, stats: mReport })[U.tab](st);
+  h += ({ today: mToday, decl: mDecl, stats: (x) => mReport(x) + mWeek(x) })[U.tab](st);
   return h + '</main></div>';
+}
+/* ---------- TÌM KIẾM NHANH (Hôm nay) ---------- */
+const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').trim();
+function applySearch() {
+  const a = fold(U.qNv), b = fold(U.qKv); let n = 0, t = 0;
+  document.querySelectorAll('tr[data-nm]').forEach((tr) => { const ok = (!a || tr.dataset.nm.includes(a)) && (!b || tr.dataset.ar.includes(b)); tr.classList.toggle('qhide', !ok); t++; if (ok) n++; });
+  const c = $('#qCount'); if (c) c.textContent = (a || b) ? (n ? 'Tìm thấy ' + n + '/' + t + ' nhân viên' : 'Không tìm thấy kết quả phù hợp') : '';
 }
 function mToday(st) {
   const date = U.date || today(), isToday = date === today(), day = dayOf(st, date);
@@ -714,10 +729,13 @@ function mToday(st) {
   const names = (f) => list.filter(f).map(name).join(', ') || 'không có';
   const unc = isToday ? st.areas.filter((a) => !covered.includes(a.id)).map((a) => a.name).join(', ') : '';
   h += '<div class="note warn">OFF: ' + esc(names((x) => x.r.shift === 'OFF')) + '<br>Chưa chọn ca: ' + esc(names((x) => !x.r.shift)) + '<br>Chờ nhận bàn giao: ' + esc(names((x) => Object.values(x.r.ho || {}).some((e) => e.status === 'wait'))) + (isToday ? '<br>Khu chưa có người: ' + esc(unc || 'không có') : '') + '</div>';
+  const qa = fold(U.qNv), qb = fold(U.qKv);
+  h += '<div class="card"><div class="row">' + input('qNv', 'Tìm nhân viên', U.qNv || '', 'type="search" data-q="nv" autocomplete="off" class="grow"') + input('qKv', 'Tìm khu vực', U.qKv || '', 'type="search" data-q="kv" autocomplete="off" class="grow"') + btn('clearQ', 'Xóa tìm kiếm') + '</div><span class="muted" id="qCount"></span></div>';
   h += '<div class="cols"><div class="card a scroll"><table class="today"><thead><tr><th>Nhân viên (bấm để xem ảnh)</th><th>Ca (sửa được)</th><th>Deadline</th><th>Trạng thái</th></tr></thead><tbody>';
   list.forEach((x) => {
     const d = deadline(st, x.r);
-    h += '<tr><td>' + btn('pick', esc(name(x)), x.id, U.pick === x.id ? 'on' : '') + '<div class="muted">' + esc(x.r.areas.map((a) => a.name).join(', ') || 'Chưa có khu') + '</div></td><td>' + select('setShift', x.id, [['', 'Chưa chọn']].concat(shiftOpts(st)), x.r.shift, 'Ca của ' + name(x)) + '</td><td>' + (d === null ? '—' : hhmm(d) + (extOk(x.r) ? '<br><span class="muted">gia hạn</span>' : '')) + '</td><td>' + pill(statusOf(st, x.r, date)) + '</td></tr>';
+    const okQ = (!qa || fold(name(x)).includes(qa)) && (!qb || fold(x.r.areas.map((a) => a.name).join(' ')).includes(qb));
+    h += '<tr data-nm="' + esc(fold(name(x))) + '" data-ar="' + esc(fold(x.r.areas.map((a) => a.name).join(' '))) + '"' + (okQ ? '' : ' class="qhide"') + '><td>' + btn('pick', esc(name(x)), x.id, U.pick === x.id ? 'on' : '') + '<div class="muted">' + esc(x.r.areas.map((a) => a.name).join(', ') || 'Chưa có khu') + '</div></td><td>' + select('setShift', x.id, [['', 'Chưa chọn']].concat(shiftOpts(st)), x.r.shift, 'Ca của ' + name(x)) + '</td><td>' + (d === null ? '—' : hhmm(d) + (extOk(x.r) ? '<br><span class="muted">gia hạn</span>' : '')) + '</td><td>' + pill(statusOf(st, x.r, date)) + '</td></tr>';
   });
   h += '</tbody></table></div><div class="card b" id="detail">';
   const x = list.find((y) => y.id === U.pick);
@@ -736,6 +754,8 @@ function mToday(st) {
       h += '</div>';
     });
   }
+  const shown = list.filter((y) => (!qa || fold(name(y)).includes(qa)) && (!qb || fold(y.r.areas.map((a) => a.name).join(' ')).includes(qb))).length;
+  h = h.replace('id="qCount"></span>', 'id="qCount">' + ((qa || qb) ? (shown ? 'Tìm thấy ' + shown + '/' + list.length + ' nhân viên' : 'Không tìm thấy kết quả phù hợp') : '') + '</span>');
   return h + '</div></div>';
 }
 function mStaff(st) {
@@ -849,6 +869,73 @@ function mReport(st) {
   h += '<div class="card scroll"><table><thead><tr><th>Nhân viên</th>' + keys.map((k) => '<th>' + k + '</th>').join('') + '<th>Hoàn thành</th><th>Đúng hạn</th></tr></thead><tbody>';
   Object.values(by).forEach((b) => { const due = b['Đúng hạn'] + b['Trễ'] + b['Không báo cáo']; const pc = (n) => due ? Math.round(n * 100 / due) + '%' : '—'; h += '<tr><td><b>' + esc(b.name) + '</b></td>' + keys.map((k) => '<td>' + b[k] + '</td>').join('') + '<td>' + pc(b['Đúng hạn'] + b['Trễ']) + '</td><td>' + pc(b['Đúng hạn']) + '</td></tr>'; });
   return h + '</tbody></table></div><span class="muted">Đơn vị: lượt khu vực. Tỷ lệ không tính OFF và việc còn trong hạn.</span>';
+}
+/* ---------- LỊCH TRỰC 7 NGÀY (tab Thống kê) ---------- */
+const WKD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const wkDow = (d) => WKD[(dnum(d) + 4) % 7];
+const WKRES = { 'Đúng hạn': ['ok', 0], 'Trễ': ['bad', 2], 'Không báo cáo': ['bad', 3], 'Đang chờ': ['warn', 1], 'Miễn': ['off', -1] };
+function weekRows(st, from, to) {
+  const rows = [];
+  Object.keys(S.days).sort().filter((d) => d >= from && d <= to).forEach((d) => Object.entries(dayOf(st, d)).forEach(([sid, r]) => {
+    const p = st.staff.find((x) => x.id === sid);
+    r.areas.forEach((a) => {
+      const rep = r.reports[a.id];
+      let result = 'Đang chờ';
+      if (r.shift === 'OFF') result = 'Miễn';
+      else if (rep && rep.sentAt) result = rep.late ? 'Trễ' : 'Đúng hạn';
+      else if (r.shift ? isPast(st, r, d) : lastDlPassed(st, d)) result = 'Không báo cáo';
+      rows.push({ date: d, sid, name: p ? p.name : r.name, aid: a.id, area: a, result, rep, r });
+    });
+  }));
+  return rows;
+}
+function wScroll() { const e = $('#wdetail'); if (e) e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+function mWeek(st) {
+  const kv = U.wMode === 'kv', end = U.wEnd && U.wEnd <= today() ? U.wEnd : today(), from = addDays(end, -6);
+  const D = Array.from({ length: 7 }, (_, k) => addDays(from, k)), rows = weekRows(st, from, end);
+  const keyOf = (x) => (kv ? x.aid : x.sid);
+  const heads = kv ? st.areas.map((a) => [a.id, a.name]) : st.staff.filter((p) => !p.locked).map((p) => [p.id, p.name]);
+  rows.forEach((x) => { if (!heads.some((y) => y[0] === keyOf(x))) heads.push([keyOf(x), kv ? x.area.name : x.name]); });
+  const cell = (id, d) => {
+    const xs = rows.filter((x) => keyOf(x) === id && x.date === d);
+    if (!xs.length) return null;
+    const worst = xs.reduce((m, x) => (WKRES[x.result][1] > WKRES[m][1] ? x.result : m), xs[0].result);
+    const txt = xs.map((x) => (kv ? x.name : x.area.name)).filter((v, i, a) => a.indexOf(v) === i).join(', ');
+    return { txt, result: worst, cls: WKRES[worst][0] };
+  };
+  const pick = heads.some((y) => y[0] === U.wPick) ? U.wPick : '', day = D.includes(U.wDay) ? U.wDay : '';
+  const dm = (d) => dmy(d).slice(0, 5);
+  let h = '<div class="card"><h3>Lịch trực 7 ngày</h3><div class="row"><label class="row">Đến ngày <input type="date" data-chg="wEnd" value="' + end + '" max="' + today() + '"></label>' + btn('wMove', '‹ Lùi 7 ngày', '-7') + btn('wMove', 'Tiến 7 ngày ›', '7', '', end >= today() ? 'disabled' : '') + '<span class="grow"></span>' + btn('wMode', 'Theo nhân viên', 'nv', kv ? '' : 'on') + btn('wMode', 'Theo khu vực', 'kv', kv ? 'on' : '') + '</div>';
+  h += '<div class="row">' + Object.keys(WKRES).map((k) => pill([k, WKRES[k][0]])).join('') + '</div><span class="muted">' + (kv ? 'Mỗi ô là người phụ trách khu trong ngày. Bấm tên khu hoặc bấm vào ô để xem chi tiết.' : 'Mỗi ô là khu vực nhân viên trực trong ngày. Bấm tên nhân viên hoặc bấm vào ô để xem chi tiết.') + ' Ngày không ai mở App sẽ để trống.</span>';
+  if (!heads.length) return h + '<div class="muted">Chưa có ' + (kv ? 'khu vực' : 'nhân viên') + '.</div></div>';
+  h += '<div class="scroll"><table style="min-width:760px"><thead><tr><th>' + (kv ? 'Khu vực' : 'Nhân viên') + '</th>' + D.map((d) => '<th>' + wkDow(d) + ' ' + dm(d) + '</th>').join('') + '</tr></thead><tbody>';
+  heads.forEach((y) => {
+    h += '<tr><td>' + btn('wPick', esc(y[1]), y[0], pick === y[0] ? 'on' : '') + '</td>';
+    D.forEach((d) => { const c = cell(y[0], d); h += '<td>' + (c ? btn('wCell', '<span class="dot ' + c.cls + '"></span><span>' + esc(c.txt) + '</span>', y[0] + '|' + d, 'wc' + (pick === y[0] && day === d ? ' sel' : ''), 'title="' + esc(c.result) + '"') : '<span class="muted">—</span>') + '</td>'; });
+    h += '</tr>';
+  });
+  h += '</tbody></table></div></div><div class="card" id="wdetail">';
+  if (!pick) return h + '<span class="muted">Bấm vào một ' + (kv ? 'khu vực' : 'nhân viên') + ' ở bảng trên để xem lịch sử 7 ngày.</span></div>';
+  h += '<h3>' + (kv ? 'Khu vực: ' : 'Nhân viên: ') + esc(heads.find((y) => y[0] === pick)[1]) + ' · ' + dm(from) + ' → ' + dm(end) + '</h3><div class="days">';
+  D.forEach((d) => { const c = cell(pick, d); h += btn('wDay', '<span class="dcell"><b>' + wkDow(d) + ' ' + dm(d) + '</b><br>' + (c ? esc(c.txt) + '<br>' + pill([c.result, c.cls]) : '<span class="muted">Không có dữ liệu</span>') + '</span>', d, day === d ? 'sel' : ''); });
+  h += '</div>';
+  if (!day) return h + '<span class="muted">Bấm vào một ngày để xem ảnh báo cáo ngày đó.</span></div>';
+  const xs = rows.filter((x) => keyOf(x) === pick && x.date === day);
+  h += '<h3>Ngày ' + wkDow(day) + ' ' + dmy(day) + '</h3>';
+  if (!xs.length) return h + '<div class="muted">Không có dữ liệu ngày này (không ai mở App).</div></div>';
+  xs.forEach((x) => {
+    const p = x.rep;
+    h += '<div style="border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:6px"><div class="row"><b>' + esc(kv ? x.name : x.area.name) + '</b>' + pill([x.result, WKRES[x.result][0]]) + '<span class="muted">Ca: ' + esc(shiftLabel(st, x.r.shift)) + (p && p.sentAt ? ' · nộp lúc ' + clock(p.sentAt) : '') + '</span></div>';
+    if (x.result === 'Miễn') h += '<div class="muted">Miễn báo cáo (OFF)</div>';
+    else if (!(p && p.sentAt)) h += '<div class="muted">Chưa nộp báo cáo, chưa có ảnh.</div>';
+    else {
+      h += '<div class="muted">' + x.area.items.map((i) => (p.ticks[i.id] ? '✓ ' : '✗ ') + esc(i.name)).join(' · ') + '</div>';
+      if (p.note) h += '<div class="note warn">Ghi chú: ' + esc(p.note) + '</div>';
+      h += '<div class="photos">' + p.photos.map((ph) => '<div>' + figure(ph, false) + (ph.item ? '<span class="muted">Mục: ' + esc((x.area.items.find((i) => i.id === ph.item) || {}).name) + '</span>' : '') + '</div>').join('') + '</div>';
+    }
+    h += '</div>';
+  });
+  return h + '</div>';
 }
 function mStore(st) {
   const bytes = Object.values(S.days).flatMap((d) => Object.values(d)).flatMap((d) => Object.values(d)).flatMap((r) => Object.values(r.reports)).flatMap((p) => p.photos).filter((p) => !p.deleted).reduce((n, p) => n + p.size, 0);
@@ -986,6 +1073,12 @@ const ACT = {
   more: () => { U.more = !U.more; render(); },
   pick: (id) => { U.pick = id; U.confirm = ''; render(); if (window.innerWidth < 900) $('#detail').scrollIntoView(); },
   goToday: () => go({ date: '', pick: '' }),
+  wMove: (v) => { const n = addDays(U.wEnd || today(), Number(v)); U.wEnd = n > today() ? today() : n; U.wDay = ''; render(); },
+  wMode: (v) => { U.wMode = v; U.wPick = ''; U.wDay = ''; render(); },
+  wPick: (id) => { if (U.wPick !== id) U.wDay = ''; U.wPick = id; render(); wScroll(); },
+  wCell: (v) => { const k = v.split('|'); U.wPick = k[0]; U.wDay = k[1]; render(); wScroll(); },
+  wDay: (d) => { U.wDay = d; render(); wScroll(); },
+  clearQ: () => { U.qNv = ''; U.qKv = ''; render(); },
   extYes: (id) => { dayOf(store(), today())[id].ext.status = 'ok'; save(); render(); },
   extNo: (id) => { dayOf(store(), today())[id].ext.status = 'no'; save(); render(); },
   delStaff: (id) => { const st = store(); st.staff = st.staff.filter((p) => p.id !== id); dropFixed(st, id); const day = dayOf(st, today()), r = day[id]; if (r && !touched(r)) delete day[id]; save(); render(); },
@@ -1037,6 +1130,7 @@ const CHG = {
   need: (v, id) => { store().areas.find((a) => a.id === id).need = Number(v); save(); render(); },
   cycle: (v) => { const st = store(); st.cycle = Math.min(31, Math.max(1, Math.round(Number(v)) || 1)); st.anchor = today(); save(); render(); },
   anchor: (v) => { if (v) store().anchor = v; save(); render(); },
+  wEnd: (v) => { if (v) { U.wEnd = v > today() ? today() : v; U.wDay = ''; render(); } },
   hArea: (v) => { U.hArea = v; render(); },
   hDate: (v) => { U.hDate = v; render(); },
   from: (v) => { U.from = v; render(); },
@@ -1104,6 +1198,7 @@ document.addEventListener('change', (e) => {
   else if (d.edit) { const v = e.target.value.trim(); if (v || d.edit === 'libRule') { EDIT[d.edit](v, d.arg); save(); } }
 });
 document.addEventListener('input', (e) => {
+  if (e.target.dataset.q) { U[e.target.dataset.q === 'nv' ? 'qNv' : 'qKv'] = e.target.value; applySearch(); }
   if (e.target.dataset.keep === 'pin') U.pin = e.target.value;
   if (e.target.dataset.keep === 'extReason') U.ext.reason = e.target.value;
   if (e.target.dataset.note) { const r = myRec(); report(r, U.areaId).note = e.target.value; save(); }
